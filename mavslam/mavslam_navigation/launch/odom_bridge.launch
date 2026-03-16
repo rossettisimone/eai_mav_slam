@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<launch>
+    <!-- Rotors Odometry bridge -->
+    <node pkg="mavslam_navigation" type="odom_bridge" name="odom_bridge">
+        <remap from="/odom_in" to="/firefly/odometry_sensor1/odometry"/>
+        
+        <remap from="/odom_out" to="/odom_bridge"/>
+
+        <param name="frame_id" value="/firefly/base_link"/>
+        <param name="odom_frame_id" value="odom"/>
+        <param name="publish_tf" value="true"/>
+    </node>
+</launch>

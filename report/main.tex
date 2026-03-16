@@ -1,0 +1,324 @@
+\documentclass[twocolumn]{IEEEtran}
+
+\usepackage{amsmath} % math 
+\usepackage{amssymb} % math
+\usepackage{gensymb} % Degree symbol
+\usepackage{subcaption}
+
+\usepackage{hyperref} % for href
+\usepackage{graphicx}
+\usepackage{multirow}
+\usepackage{listings}
+\usepackage{makecell} % for more vertical space in cells
+\usepackage{wrapfig} % wrap figure
+\usepackage{blindtext} % minipage
+\usepackage[margin=3cm]{geometry} % new textwidth
+\usepackage[english]{babel}
+\usepackage{bibentry}
+\usepackage{algpseudocode}
+\usepackage{algorithm}
+
+
+\title{User Risk Aware Path Planning with UAV in Outdoor Environment}
+\author{Emanuele Giacomini\\ Simone Rossetti}
+\date{September 2021}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+    The continuous development of MAV and UAV mobile aerial platforms allows them to be distributed to an increasingly wide audience. It is possible to exploit these platforms to assist users in the presence of technical difficulties or environmental hazards. In this work, we present a Motion Planner for MAVs with which the user may interact to find an escape route from his position to an arbitrary target position chosen by him. The purpose of the Planner is to explore the environment in search of a viable path for the user, so it is able to detect and avoid any obstacles present. The planning system is coupled to the SLAM pipeline \textit{RTabMap} \cite{rtabmap} to ensure the construction and localization of a procedural map, elaborated during the exploration phase of the MAV/UAV. To validate the proposed architecture, we performed a simulation on \textit{Gazebo} \cite{Koenig-2004-394} based on the framework \textit{RotorS} \cite{rotors:2016}.
+\end{abstract}
+
+\section{Introduction}
+In recent years, the evolution of Micro aerial vehicles (MAV) and Unmanned aerial vehicles (UAV) in terms of costs, agility and computing power has led scientists to evaluate these platforms for industrial applications like exploration of risky environments, surveillance, inspection etc.
+In particular we focus on the first application that could be extended to civilian use in the future, to aid people that ends in dangerous situations and/or environments. For instance, in situations where people like trekkers or skiers may not be able to find a viable route to a certain goal. Considering the dangers of environments like mountains or forests, it could be vital to employ a UAV to autonomously find a safer path for the user towards the specified destination.\\
+We present a locally optimal MAV/UAV motion planner which does not require any prior information on the environment it is operating in. It works by incrementally exploring the environment while producing an optimal trajectory towards the user-defined goal.
+In the field of research, this approach is a natural blend between a probabilistic path planner which often requires the knowledge of obstacles present in the environment and autonomous navigation that instead explores the environment with the aim of producing a consistent map.\\
+A question that might arise is how can the user input a goal on a map which has not been yet created. Despite not being implemented as we do not consider this in the scope of the work, it is possible to establish a geometrical relation between GPS measurements and the map's frame of reference, thus any local GPS measurement can be then traduced in positional coordinates on top of the planner's map.
+Furthermore, to evaluate the planner, we also present a fully modular Docker-based environment containing Gazebo extended with RotorS for MAV/UAV simulations, RTabMap as SLAM solver and our mavslam\_planning package.
+\begin{figure}
+    \centering
+    \includegraphics[width=.45\textwidth]{images/rviz3.png}
+    \caption{Output of \textit{mavslam\_planning}. The blue-green graph represent the incremental PRM while the red square trajectory represent the optimal ground path evaluated by the system.}
+    \label{fig:rviz3}
+\end{figure}
+\section{Related Work}
+Although the work deals specifically with motion planner, the architecture of our project could be dubbed \textit{Biased Simultaneous Planning, Localization and Mapping} or \textit{BSPLAM}. SPLAM in that the system is able to progressively explore the environment through trajectories generated to explore the environment. Biased in that exploration is promoted if it is oriented towards a certain attraction point provided by the user. This section will handle these two domains of exploration and planning first separately and then combined.\\
+In the field of autonomous exploration, we can distinguish two types of algorithms: 
+The \textit{frontier-based} algorithms aims at localizing and exploring regions that separates known free space from unknown space called frontiers \cite{topiwala2018frontier}. These algorithms often efficiently builds plans for exploring these areas while minimizing the total distance required for exploration. Despite working quite effectively at producing 2D occupancy grids, frontier methods becomes unfeasible in 3D environments due to higher dimensionality of the configuration space, which increases the computational cost for the planning algorithms.\\
+On the other hand, \textit{sampling-based} methods are better suited for higher dimensionality explorations due to better heuristics used to select the best candidate in terms of information gain. Moreover, these methods often develops a tree-like structure of candidates and, at each iteration, the planer chooses the best local tree leaf as next expanded position. On the other hand, this tree structure can lead the system to local minima. To overcome this issue, researchers began morphing from a tree-like structure to historical graphs that keep track of previous samples during the search for optimal expansion positions.\\
+From the path-planning (PP) perspective, different approaches exists in the literature. The survey of \textit{E. Khanmirza et al.} \cite{8466197} describes modern approaches that can be divided in three groups: \textit{Deterministic} and \textit{Probabilistic} approaches.
+While deterministic approaches like \textit{Dijkstra}, \textit{A*} or \textit{Visibility Graphs} are guaranteed to find shortest paths, they are often considered time-consuming for path-planning. In case of high dimensional tasks like for Multi Joints Robot or 5DoF platforms, they might require too much time to compute a solution. In these conditions, probabilistic methods like \textit{Probabilistic Road-Maps} (PRM) or \textit{Rapidly-exploring Random Tree}  (RRT) are preferred. These methods relies on random sampling of the configuration space to find a path which does not collide with any obstacles and reach the goal configuration. Although these methods are only able to find one possible solution, they can be further modified to search for optimal solutions. \textit{S. Karman, E. Frazzoli} \cite{karaman2011samplingbased} presented \textit{PRM*} and \textit{RRT*} which iteratively refined the found solution to reach an optimum in terms of path length.
+\section{Premise}
+Before introducing the architecture of the system employed, we describe some of the frameworks employed, necessary to better understand the workflow.
+\subsection{ROS}
+The Robot Operating System \cite{ros} (ROS) is a flexible framework for writing robot software. It is a collection of tools, libraries, and conventions that aim to simplify the task of creating complex and robust robot behavior across a wide variety of robotic platforms.
+
+The philosophy behind ROS is to offload work from a single process (monolithic program) into a scattered group of \textbf{nodes} (processes) specialized in solving specific tasks.
+ROS exposes a set of tools for Inter-Process Communication (IPC) such as:
+\begin{itemize}
+    \item \textbf{Messages}: specialized data structures comprising both primitive fields (ints, floats, boolean, etc.) and nested structures.
+    \item \textbf{Topics} named buses over which nodes exchange messages. Nodes follow the \textit{Publisher-Subscriber} paradigm, thus are not aware of which nodes publish or subscribes to topics. Once one (or more) publisher node upload its message on a topic, the subscribed nodes receives the latter.
+    \item \textbf{Services} similar to topics but oriented for Remote Procedure Calls (RPC), services follows a Request/Reply paradigm, thus once a client node calls a service it awaits for a response coming from the provider node.
+\end{itemize}
+\begin{figure}[ht]
+    \centering
+    \includegraphics[width=.3\textwidth]{images/ROS_basic_concepts.png}
+    \caption{Basic diagram of a ROS system}
+    \label{fig:ros_basic_concept}
+\end{figure}
+In addition to providing a graph structure for robotics systems, ROS offers a number of useful tools for robotics, such as complete management of moving reference systems via the \textit{TF2} package.
+\subsection{Gazebo}
+Gazebo \cite{Koenig-2004-394} is a 3D dynamic simulator with the ability to accurately and efficiently simulate populations of robots in complex indoor and outdoor environments. While similar to game engines, Gazebo offers physics simulation at a much higher degree of fidelity, a suite of sensors, and interfaces for both users and programs.
+
+Through Gazebo it is possible to develop in parallel a more or less complex environment in which to start the simulation, and to realize the necessary sensors both at hardware and software level. Moreover, the simulator is predisposed to the integration with ROS, which makes it particularly flexible in the context of our project.
+Basically, Gazebo does not contain any module for MAV simulation, so it is necessary to develop one's own platform with attached control systems, or use an already adapted framework as in the case of RotorS \cite{rotors:2016}
+\subsection{RotorS}
+RotorS \cite{rotors:2016} is a MAV gazebo simulator developed by the Autonomous Systems Lab at ETH Zurich. It provides some multi-rotor models such as the AscTec Hummingbird, the AscTec Pelican, or the AscTec Firefly, but the simulator is not limited for the use with these multi-copters. In addition, RotorS exposes, several simulated sensors such as IMUs, odometry sensors, stereo-cameras and depth chambers. In order to manage the different MAVs, the framework exposes several control systems, in particular position and velocity. All sensors and actuators are provided with ROS interface.
+\begin{figure}[ht]
+    \centering
+    \includegraphics[width=.4\textwidth]{images/rotors_demo.png}
+    \caption{A RotorS simulation with the Firefly hex-rotor MAV.}
+    \label{fig:rotors_figure}
+\end{figure}
+\begin{figure}[ht]
+    \centering
+    \includegraphics[width=.4\textwidth]{images/gazebo.png}
+    \caption{Our testing world ``\textit{stock2}'' with the Firefly hex-rotor MAV in Gazebo. The large quantity of complicated obstacles was necessary to test our collision avoidance algorithm exhaustively.}
+    \label{fig:stock_figure}
+\end{figure}
+\subsection{Docker}
+Docker \cite{merkel2014docker} provides the ability to package and run an application in a loosely isolated environment called a container. The isolation and security allow you to run many containers simultaneously on a given host. Containers are lightweight and contain everything needed to run the application.
+Given the multitude of complex systems in the project, we decided to use Docker to decouple each module and make it systemically independent.
+
+Although it was possible to achieve similar results through the use of virtual machines, we find that the use of Docker is more effective as it does not imply the virtualization of CPU and especially GPU, necessary for the execution of simulations in reasonable time.
+
+\section{Pipeline Overview}
+The structure of the project was decomposed into three independent modules:
+\begin{itemize}
+    \item Simulation through RotorS
+    \item Simultaneous Localization And Mapping through RTabMap
+    \item Exploration of the surrounding environment and path finding towards the goal.
+\end{itemize}
+Each module is encapsulated in a Docker container to resolve all system dependencies. Although containers serve to isolate applications, they can still communicate over the local network with the host. This allows containers to use ROS as a form of communication. The \textit{mavslam} libraries we developed contain the tools to orchestrate the modules. The diagram of the project structure can be seen in figure \ref{fig:mavslam_diagram}.
+\begin{figure}
+    \centering
+    \includegraphics[width=.5\textwidth]{images/mavslam_diagram.png}
+    \caption{Diagram representing the mavslam architecture. Elements in the blue box are Docker containers}
+    \label{fig:mavslam_diagram}
+\end{figure}
+The containers are based on the image of \textit{Ubuntu $18.04$} extended with ROS \textit{Melodic}.
+In the following subsections, the structure and functionality that each container brings to the system will be described.
+
+\subsection{RotorS Simulation}
+The container \textit{ros\_gazebo} includes Gazebo $11$, RotorS and our package \textit{mavslam\_gazebo}. 
+During startup, the container starts the RotorS framework, loading a map specified by the user at launch. Next, a MAV of your choice is loaded. For our project we decided to work with the Firefly Hex-Rotor visible in the figure \ref{fig:rotors_figure} as it directly allowed to equip the VI-Sensor that contains a stereo-camera coupled with a depth camera.\\
+When loading is completed, both Gazebo and MAV enable communication with ROS, thus exposing the output of the present sensors and control interfaces.
+% TODO (Forse, aggiungere altri dettagli su drone)
+\subsection{Simultaneous Localization And Mapping}
+The \textit{ros\_rtabmap} container includes the entire \textit{ros-melodic-rtabmap} suite needed to run the SLAM and support nodes. RTabMap \cite{rtabmap} was chosen as the pipeline because it provides an extremely flexible solution in a limited package. Before selecting RTabMap, we performed an intermediate test using \textit{ORB-SLAM2} \cite{Mur_Artal_2017} to produce a sparse map of the environment and, OctoMap \cite{hornung13auro} to merge the MAV measurements into a dense map. Although the proposed approach worked, a considerable problem arose for the continuum of this setup: The ORB-SLAM2 system outputs a corrected version of the robot pose estimate side-by-side with a key-points map used by the pipeline. This particular map is subject to change over time due to loop-closures that may occur as the robot re-visits a previously visited area. The extraction of the dense map occurs separately from the generation of this map, so it is not possible, without significantly altering the SLAM pipeline, to restructure the dense map in conjunction with the sparse map. The two misaligned maps would cause problems in particular in the planning case, given the need to plan in a topologically different environment from the real one.\\
+The RTabMap solution instead uses a graph to model the environment, where each node contains both the sparse observations obtained with specific descriptors and the dense measurements obtained by the VI-Sensor equipped by the MAV (Figure \ref{fig:rtabmap_figure}). In this way, at each loop-closure, the entire graph is rearranged and, through the nodes it is possible to reconstruct the rectified dense map. The dense map is then converted into OctoMap: a format that discretizes the environment into voxels using an octal tree structure. This map is updated at a relatively low frequency and, is used by the planner for collision avoidance.\\
+The type of measurements that the MAV provides is RGB-D. These images are produced either by the stereo-camera or via depth-camera. In our case, we chose to use the depth-camera given the additional issues not handled by RotorS regarding stereo-cameras, in particular their malformed reference frames on ROS.\footnote{Data coming from the cameras has malformed messages, referring measurements to the wrong frames thus, causing wrong results when passed to RTabMap. We are reporting the found issues to the RotorS developers.}
+Regarding localization, we tried to use an RTabMap node for RGB-D Odometry through the use of geometric descriptors such as ORB, SURF, SIFT, etc. Although this approach works well, it collides with the MAV controller which enforces no constraints on the angular velocities experienced by the MAV. At relatively short displacements ($\geq 2$m) the rapid orientation change of the MAV tend to delocalize the system. This problem can be solved by modifying the existing controller or designing one specifically to minimize variations in MAV orientation. Since this is not the main purpose of this work, we preferred to use a more simplistic approach. The MAV equips an odometry sensor that simulates the output of an Extended Kalman Filter for fusion with other sensors such as IMU, GPS, Barometer etc. In our project, we use this topic to inform RTabMap about the laying of the MAV. In case of strong perturbations in this channel, it is possible to fuse the MAV odometry estimate with the RGB-D odometry technique described above to obtain a more robust estimate. Recall that regardless of the location, the system performs loop-closure checks at periodic intervals to correct the map structure and reduce drift caused by odometry.
+\begin{figure}[ht]
+    \centering
+    \includegraphics[width=.4\textwidth]{images/rviz.png}
+    \caption{The output of RTabMap during a session of exploration. The cyan segments represent the robot path. While the grey dots represent the pointcloud reconstructed from the MAV's sensors.}
+    \label{fig:rtabmap_figure}
+\end{figure}
+
+\section{Motion Planner}
+Our planner is based on the construction of a Probabilistic Road Map or \textbf{PRM}. A basic PRM, realizes a graph that expands over the entire space potentially traversable by the robot. Upon completion, the sequence of nodes that can take the robot from its current configuration to the desired configuration is identified, and then a local planner takes care of guiding the robot to the next node. The benefits that induce the use of this planner are:
+\begin{itemize}
+    \item \textbf{Completeness}: Always returns a path plan in bounded time.
+    \item \textbf{Probabilistic Completeness}: If a solution exists, the planner is guaranteed to find it as the sampling iterations increase.
+    \item \textbf{Only requires collision check}: Does not require the construction of the free configuration space, which is often a costly operation.
+\end{itemize}
+On the other hand, some of the major disadvantages of using this technique are:
+\begin{itemize}
+    \item \textbf{Complete knowledge of the space}: requires the knowledge of all the obstacles present in the traverseable space.
+    \item \textbf{Lack of optimality}: the solution is not necessarily optimal under any circumstance.
+\end{itemize}
+In our work, we solved precisely these two factors by introducing a procedural PRM that expands along with the environment map. In addition, we introduced a set of heuristics for optimality that allow the user to customize the type of plan obtained by the system. In this section, we describe the structure of the Motion Planner and the interface it exposes to the user.
+
+\subsection{Procedural PRM}
+Assuming that the robot start in an unknown environment and that it is initially unaware of the obstacles in the environment. We decided to implement a procedural graph that expands locally around the robot as it explores the environment. In this graph, nodes represent potential robot configurations represented as an homogeneous transformation matrix $T_{map}^{sample} = (R_{m}^{s} | t_{m}^{s})$, while edges represent the traversibility from one node to another.
+
+In the context of the planner it is necessary to introduce the concepts of \textit{goal} (G) as the desired pose expressed by the user and \textit{sub-goal} (SB) as an intermediate pose to be reached by the robot before the search for the solution can continue.
+The planner architecture is based on a finite state machine (FSM) as to perform an iterative process to find the optimal solution over time.
+\begin{figure}
+    \centering
+    \includegraphics[width=.5\textwidth]{images/eai_planner_fsm.drawio.png}
+    \caption{Diagram of the planner's Finite State Machine}
+    \label{fig:planner_fsm}
+\end{figure}
+The FSM shown in figure \ref{fig:planner_fsm} allows the planner to break down the optimal search in smaller simpler tasks.
+
+At system startup, the planner is in the \textbf{\textit{Steady}} state in which the user has not assigned any goal to the MAV. Upon receiving a G, the planner change state to \textbf{\textit{AtSubGoal}}. In this state, the planner chooses a possible new candidate SB to reach. This process is handled in two ways: In case the G is at a distance $d_{goal} \leq t_{sampling}$ then the planner chooses it as SB. In the opposite case, it samples the environment around the robot to find the next SB. This process occurs through a decision process that, in a first filtering phase removes the samples in collision with the environment or occluded by obstacles through the OctoMap provided by the SLAM pipeline. In the second phase it orders the samples thanks to the metric of optimality described in the section \ref{subsect: optimality}.
+
+Once the new SB is identified, the MAV is instructed to align its orientation towards it to further verify the absence of collisions with any previously undetected obstacles. This transient state is called \textbf{\textit{OrientingSubGoal}}. At the end of the alignment (\textbf{\textit{AlignedSubGoal}}), the planner verifies the absence of collisions in the trajectory towards the SB. In case of no predicted collisions, the planner guides the MAV towards the SB (\textbf{\textit{ReachingSubGoal}}) while, in the opposite case, the SB is rejected and the planner returns to the sampling stage. At the end of the transient phase in which the MAV reaches the SB, the planner again enters the \textbf{\textit{AtSubGoal}} state in which it checks the distance to the goal, and eventually, if less than a certain error threshold $t_{goal\_err\_pos}$, determines the achievement of the goal associated with the state change in \textbf{\textit{GoalReached}}. Finally at this state, the system will evaluate an optimal ground path for the user to follow, later discussed in section \ref{sec:ground_path_finding}\\
+
+During the sampling stage, the planner is tasked to find the locally optimal SB around the MAV. It accomplish this task by sampling new pose candidates in an hollow sphere centered at the MAV position, with parametric internal and external radii $t_{min\_sampling}$ and $t_{sampling}$.
+% DA togliere se non implementato -------- START
+Moreover, any sample that collides or is closer than a minimum threshold $d_{min\_obstacle}$ to an obstacle, is discarded to avoid dangerous SB candidates. To verify collision proximity, we query the OctoMap with a bounding box of parametric size around the sample position. For each query, We check the distance from the voxel's center to the sample's pose to determine whether it should be considered as dangerous.
+% DA togliere se non implementato -------- END
+\\
+Furthermore, the planner verifies that no obstacles are present between the MAV and the sample. This check is done by using a virtual ray in the OctoMap that starts from the MAV pose towards the sample. If no obstacle voxels are hit in the path, then the sample is considered safe, otherwise the sample is discarded.
+
+\begin{figure}
+    \centering
+    \includegraphics[width=.45\textwidth]{images/rviz0.png}
+    \caption{Exploration graph generated by a MAV run. Visualization on \textit{RViz}.}
+    \label{fig:my_label}
+\end{figure}
+
+\subsection{Optimality}
+\label{subsect: optimality}
+Once the new candidate SBs are obtained, the planner associates to each of them a gain factor obtained through the weighted sum of several metrics employed and which are described in this section.
+Being a local evaluation, the only variables considered are: the position of the goal $x_g$, the position of the sample $x_s$ and the position of the MAV $x_r$.
+The first metric in eq (\ref{eq:distance_weight}) the distance between the sample and the goal and is used to promote samples that reduce the positional error between the two.
+\begin{equation}
+\label{eq:distance_weight}
+    w_d = e^{-||x_g-x_s||} \in [0, 1]
+\end{equation}
+The second metric in eq (\ref{eq:direction_weight}) promotes samples that are instead goal-directed. In the equation, the cosine of similarity between the sample-goal direction $\hat{i_s^g}$ and the mav-sample direction $\hat{i_r^s}$ is used.
+\begin{equation}
+    \label{eq:direction_weight}
+    w_\psi = \frac{1}{2}\bigg(1 + \hat{i_s^g} \cdot \hat{i_r^s}\bigg) \in [0, 1]
+\end{equation}
+Finally, we decided to promote samples that are further from the sampling boundaries with the metric in eq (\ref{eq:range_weight}) to ensure safer convergence towards the goal.
+\begin{equation}
+    \label{eq:range_weight}
+    w_\rho = \frac{||x_s - x_r|| - (t_{sampling} - t_{min\_sampling})}{t_{sampling} - t_{min\_sampling}} \in [0, 1]
+\end{equation}
+The gain associated with each sample is then calculated as in eq (\ref{eq:sample_weight}) with a weighted sum between the described metrics and the $k_d$, $k_\psi$ weights provided by the user during the MAV activity.
+\begin{equation}
+    \label{eq:sample_weight}
+    W_s^i = k_dw_d + k_\psi w_\psi + (1 - w_d) w_\rho
+\end{equation}
+%lthough not present at the time of writing, a
+Additional metrics can be implemented to encourage specific behaviors. For example, a very similar method presented by \textit{Xu et al.}\cite{Xu_2021} to encourage exploration of the environment projects the map onto an image using the pin-hole pattern of the camera present on the drone to evaluate the unexplored directions of the environment.
+\subsection{Exploration}
+We propose a simple as effective frontier-driven 
+Furthermore, the user has the freedom to choose online the balance between exploration and goal biasing according to the condition in which he finds himself.
+based exploration methodologies present in the literature such as \cite{Dai_2020} and \cite{karaman2011samplingbased}. Frontiers are good indicators of the regions the exploration should be focused on, which are ignored by conventional sampling-
+based exploration algorithms.
+While incrementally constructing the OctoMap, node evaluation and update take place internally to our planner at each SB sampling step. Our exploration node gain is based on the number of expected unknown visible voxels (frontier nodes) within the actual map.
+
+We iterate over the leaves of the OctoMap (not the internal nodes) to get the list of candidate voxels that are
+considered frontiers at a specific depth (in our case 13 over 16 which is the full depth). This permits a trade-off between computational cost and reasonable clustering. In fact the occupancy probability
+of the parent is set to the maximum of the occupancy
+probabilities of its children. This way, it is guaranteed that if a node have a certain occupancy probability, its children also have an equal or smaller occupancy probability.
+A voxel is considered frontier if its occupancy probability is lower
+than 0.5, in practice when it is located next to completely
+unobserved voxels (one or more of its 6 faces neighbour unobserved voxels).
+We discretize the orientation angle into
+$N$parts and, for each part, we cluster the corresponding voxels. We compute the centroids of each cluster and the relative entropy, both weighted by the voxel volumes. Where the entropy $H$ over the occupancy (binary) random variable $x$ of a voxel is computed as in \ref{eq:entropy}, and the weighted entropy $\bar{H}_w$ as in \ref{eq:entropy_weight}, with $v_j$ the volume occupied by the voxel $j$.
+\begin{equation}
+    \label{eq:entropy}
+     %H(X) = -P(x)*\ln{(P(x))}-(1-P(x))*\ln{(1-P(x))} 
+     H = -\sum_{i=1}^2 P(x_i)*\ln{(P(x_i))}  \in [0, 1]
+\end{equation}
+\begin{equation}
+    \label{eq:entropy_weight}
+     \bar{H}_w = \frac{\sum_{j=1}^J v_j * H_j}{\sum_{j=1}^J v_j }  \in [0, 1]
+\end{equation}
+The final utility function sum up two terms which takes into account the potential information gain $w_h$ of the cluster \ref{eq:entropy_weight_weight} and its distance $w_\delta$ with respect to the current position of the MAV \ref{eq:distance_clust}.
+\begin{equation}
+    \label{eq:entropy_weight_weight}
+     w_h = \frac{s_i * \bar{H}_w^i}{\sum_{n=1}^N s_n }  \in [0, 1]
+\end{equation}
+\begin{equation}
+\label{eq:distance_clust}
+    w_\delta = e^{-||x_f-x_s||} \in [0, 1]
+\end{equation}
+The total exploration utility of the $k$-th cluster is  given by the linear combination in \ref{eq:weight_exp}.
+\begin{equation}
+\label{eq:weight_exp}
+    W_e^k = k_hw_h + k_\delta w_\delta 
+\end{equation}
+Furthermore, the user has the freedom to choose online the balance between exploration and goal biasing according to the condition in which he finds himself.
+
+\subsection{User Interface}
+Currently, the user is able to interact with the MAV in three ways:
+\begin{itemize}
+    \item \textbf{\textit{RQTReconfigure}} to configure in real time the planner parameters.
+    \item\textbf{\textit{RViz}} to visualize the procedural graph, the environment map and the computed optimal ground path.
+    \item \textbf{\textit{goal\_publisher}} node to publish the goal.
+\end{itemize}
+During its operational phase, the planner can be configured by executing in a ROS-enabled shell, the following command:
+\begin{minipage}{.45\textwidth}
+    \begin{lstlisting}[language=bash, basicstyle=\small]
+rosrun rqt_reconfigure rqt_reconfigure
+    \end{lstlisting}
+\end{minipage}
+Selecting \textit{mavslam\_planning} on the left-side menu will show all the dynamic parameters of the MAV, that can be changed in real-time (Figure \ref{fig:uii}).
+\begin{figure}
+\centering
+\begin{subfigure}[ht]{0.4\textwidth}
+   \includegraphics[width=1\linewidth]{images/ui.jpg}
+   \caption{}\label{fig:uii}
+\end{subfigure}
+\begin{subfigure}[ht]{0.4\textwidth}
+   \includegraphics[width=1\linewidth]{images/goal.png}
+   \caption{}
+\end{subfigure}
+
+\caption{The graphical user interface in \textit{RQTReconfigure} (a) with all the dynamic parameters of the MAV and the \textit{goal\_publisher} (b).}\label{fig:ui}
+\end{figure}
+\\
+Through \textit{RViz} it is possible to visualize real-time planning data such as the computed optimal trajectory and the procedural graph. We developed a configuration for the visualizer that includes data from RTabMap, OctoMap and the Planner, which provides a full vision on the MAV status. The configuration is currently hosted in the official repository of the project\footnote{\href{https://github.com/EmanueleGiacomini/EAI_MavSLAM}{GitHub repository}}.\\
+Finally, it is possible to send a goal to the planner via a ROS-enabled shell, but to simplify the passing of information, we built a node that takes care of constructing the message for the planner from the data provided by the user. The node is executable through the following command:
+\begin{minipage}{.45\textwidth}
+    \begin{lstlisting}[language=bash, basicstyle=\small]
+rosrun mavslam_planning goal_publisher
+    \end{lstlisting}
+\end{minipage}
+
+\subsection{Ground Path Finding}
+\label{sec:ground_path_finding}
+Once the goal has been reached, the Planner exploit the produced OctoMap to find an optimal route for the user to follow. To solve this problem, the planner exploit the \textit{ground} point cloud generated by RTabMap to generate a planar OctoMap.
+
+\begin{figure}
+\centering
+\begin{subfigure}[ht]{0.4\textwidth}
+   \includegraphics[width=1\linewidth]{images/top.png}
+   \caption{}
+\end{subfigure}
+\begin{subfigure}[ht]{0.4\textwidth}
+   \includegraphics[width=1\linewidth]{images/side.png}
+   \caption{}
+\end{subfigure}
+
+\caption{Top (a) and side (b) view of an exploring session of our algorithm in \textit{Rviz}. The thin red line represent the robot path, while the dotted line is the best path returned by $A^*$ algorithm.}\label{fig:a_star}
+\end{figure}
+
+\\
+With respect to the MAV planning case, the ground OctoMap has less degrees of freedom since the user is bounded to move on the plane. Furthermore we designed a secondary path planner which is able to efficiently find an optimal route from the origin (the starting point of the MAV) towards a projection of the goal on the plane (the closest point of the ground to the goal). This planner uses the \textit{A*} algorithm which is guaranteed to find an optimal solution in terms of distance and additional heuristics that may be in future defined by the user, for instance maximum height gradient or distance from dangerous objects. At the time of writing, the heuristic used is set up to find the shortest path possible towards the goal \ref{fig:a_star}.\\
+The \textit{A*} requires a function to evaluate neighbors close to the current voxel being analyzed. The structure of an OctoMap does not guarantee a method to query neighboring voxels. To solve the issue, we designed a function that query voxels that lies in a bounding box centered at the analyzed voxel. Another possible solution that could be implemented in future is to design a lookup table which relates each voxel to its neighbors, spreading the complexity of the algorithm during the exploration phases rather than during the path planning one.
+\begin{figure}[b]
+    \centering
+    \includegraphics[width=.45\textwidth]{images/rviz2.png}
+    \caption{PRM being extended during exploration}
+    \label{fig:my_label}
+\end{figure}
+\section{Conclusions}
+In this paper, we present a probabilistic path planner for aerial platforms like MAVs and UAVs. The planner employ data coming from a SLAM pipeline to explore the environment and find a locally optimal path to reach positions commanded by the user. Furthermore, it uses a Finite-State Machine to progressively sample the environment and move towards the best sub-goal. The latter is selected from the samples after computing advantage gains for each sample. The gain describes the optimality of the sample, based on multiple spatial metrics configurable in real-time by the user. To verify the effectiveness of the planner, We developed a Docker-based environment to simultaneously run simulations with Gazebo and RotorS, the RTabMAP SLAM pipeline and the \textit{mavslam\_planning} motion planner. The project works as intended and it is able to correctly avoid collisions with static obstacles present in the simulation environments. Moreover We developed a set of instruments for the user to interact in real-time with the MAV itself.
+\begin{figure*}[ht]
+    \centering
+    \includegraphics[width=.95\textwidth]{images/bottom.png}
+    \caption{Algorithm execution during an exploration session in the ``stock2'' world map.}
+    \label{fig:figg}
+\end{figure*}
+
+\vfill
+
+\bibliographystyle{unsrt}
+\bibliography{reference.bib}
+
+
+
+
+\end{document}

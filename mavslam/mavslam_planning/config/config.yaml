@@ -1,0 +1,28 @@
+# Sampling Strategy
+max_range   :   3.
+min_range   :   0.01
+max_yaw   :   1.5708 # [rad]
+max_height  :  3
+min_height  :  1
+no_samples  :  40
+no_frontiers   :  10
+occ_prob : 0.7
+exploration_rate : 0.8
+
+Optimizer:
+  w_goal  : 0.5
+  w_goal_yaw  : 1.0
+  w_entropy  : 1.0
+  w_unexplored  : 0.5
+  max_goal_error_pos  : 0.1 # [m]
+  max_goal_error_yaw  : 0.01    # [rad]
+
+# Node-related 
+frame_id    : "firefly/base_link"
+fixed_frame_id : "map"
+
+# Planner
+planner_freq: 10
+
+# Specs
+safe_range  :  1.0 # [m]

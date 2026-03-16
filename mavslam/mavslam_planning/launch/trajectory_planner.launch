@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<launch>
+    <node pkg="mavslam_planning" type="planner_node" name="planner_node" output="screen">
+        <rosparam file="$(find mavslam_planning)/config/config.yaml" command="load" ns="" />        
+        
+        <!--<remap from="/goal" to="~goal"/>-->
+        <remap from="/octomap_full" to="/rtabmap/octomap_full"/>
+        <remap from="/command" to="/firefly/command/pose"/>
+        <remap from="/octomap_ground" to="/rtabmap/octomap_ground"/>
+
+    </node>
+</launch>
