@@ -1,4 +1,9 @@
 # EAI_MavSLAM
+
+> This is a **public, simplified version** of a project originally developed with [Emanuele Giacomini](https://github.com/EmanueleGiacomini).  
+> The original private repository can be found [here](https://github.com/EmanueleGiacomini/EAI_MavSLAM.git).  
+> This version contains only the parts suitable for public sharing and demonstration purposes.
+
 Optimal path finding algorithm for outdoor MAV rescue scenarios in Gazebo.
 
 ![view](https://github.com/EmanueleGiacomini/EAI_MavSLAM/blob/main/report/images/gazebo.png?raw=true)
